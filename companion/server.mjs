@@ -1,7 +1,7 @@
 // Local offline workbench. Explicit local speech previews never grant game control.
 import http from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { ControlSession } from './control.mjs';
@@ -29,6 +29,45 @@ const defaults = () => ({ version: 1, micMuted: false, speechMuted: false, quiet
   pilots: ids.map((id, index) => ({ id, profile: profiles.profiles[index].id,
     callsign: null, voice: null, mode: 'ADVISORY' })) });
 
+
+async function settingsText(file) {
+  try { return await readFile(file, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+async function persistSettings(file, previous, next) {
+  const directory = path.dirname(file), prefix = path.basename(file).toLowerCase() + '.write-';
+  await mkdir(directory, { recursive: true });
+  // Each saver owns its own file. A dead process cannot hold up a later save.
+  const name = prefix + process.pid + '-' + randomUUID(), candidate = path.join(directory, name);
+  const handle = await open(candidate, 'wx', 0o600);
+  let installed = false;
+  try {
+    try { await handle.writeFile(next); await handle.sync(); }
+    finally { await handle.close(); }
+    for (let tries = 0; ; tries++) {
+      const names = await readdir(directory);
+      const peers = names.filter(peer => {
+        if (peer === name || !peer.startsWith(prefix)) return false;
+        const match = /^([1-9]\d*)-[a-f0-9-]{36}$/.exec(peer.slice(prefix.length));
+        if (!match) return false;
+        try { process.kill(Number(match[1]), 0); return true; }
+        catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+      });
+      if (!peers.length) break;
+      // In a tie the first name waits while later contenders yield. An already
+      // admitted peer retains its file until its atomic rename has completed.
+      if (peers.some(peer => peer < name) || tries === 25) throw new Error('SETTINGS_SAVE_PENDING');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    if (await settingsText(file) !== previous) throw new Error('SETTINGS_CHANGED_RESTART_WORKBENCH');
+    await rename(candidate, file);
+    installed = true;
+  } finally {
+    if (!installed) await unlink(candidate);
+  }
+}
+
 export function validateSettings(input) {
   if (!input || input.version !== 1 || !['micMuted', 'speechMuted', 'quiet'].every(k => typeof input[k] === 'boolean') ||
       !Array.isArray(input.pilots) || input.pilots.length !== 3) throw new Error('INVALID_SETTINGS');
@@ -48,8 +87,11 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
   realNow = () => Date.now(), readAudioFile = readFile, resourcePolicy = null, residentStopTimeoutMs = 6000 } = {}) {
   if (!Number.isInteger(residentStopTimeoutMs) || residentStopTimeoutMs < 1 || residentStopTimeoutMs > 10000)
     throw new Error('INVALID_RESIDENT_STOP_TIMEOUT');
-  let settings = defaults(), settingsStatus = 'DEFAULTS';
-  try { settings = validateSettings(JSON.parse(await readFile(settingsPath, 'utf8'))); settingsStatus = 'LOADED'; }
+  let settings = defaults(), settingsStatus = 'DEFAULTS', savedSettingsText = null;
+  try {
+    savedSettingsText = await settingsText(settingsPath);
+    if (savedSettingsText !== null) { settings = validateSettings(JSON.parse(savedSettingsText)); settingsStatus = 'LOADED'; }
+  }
   catch (error) { if (error.code !== 'ENOENT') settingsStatus = 'INVALID_SETTINGS_IGNORED'; }
   let clock = 1000, sequence = 0, epoch = 0, snapshot = null, last = null;
   // Radio playback has real elapsed deadlines; observation/control retain the fixture clock.
@@ -350,9 +392,9 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
       }
       try {
         if (next.micMuted) speechInput.invalidate('MICROPHONE_MUTED');
-        await mkdir(path.dirname(settingsPath), { recursive: true });
-        await writeFile(`${settingsPath}.tmp`, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-        await rename(`${settingsPath}.tmp`, settingsPath);
+        const nextText = JSON.stringify(next, null, 2) + '\n';
+        await persistSettings(settingsPath, savedSettingsText, nextText);
+        savedSettingsText = nextText;
         settings = next; settingsStatus = 'SAVED'; radio.setGates(radioGates(settings));
         conversation.updateCallsigns(settings.pilots.map(p => ({ profileId: p.profile, callsign: p.callsign })));
         conversation.setGates({ speechMuted: settings.speechMuted, quiet: settings.quiet });
