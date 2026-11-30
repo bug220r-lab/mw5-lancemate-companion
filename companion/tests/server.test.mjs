@@ -24,6 +24,32 @@ async function fixture(t, { server = false } = {}) {
   return { directory, settingsPath, running, workbench: await createWorkbench({ settingsPath }) };
 }
 
+
+test('independent workbenches cannot silently overwrite settings loaded before a peer saved', async t => {
+  const r = await fixture(t);
+  const first = r.workbench, second = await createWorkbench({ settingsPath: r.settingsPath });
+  const update = (w, patch) => w.act({ type: 'settings', settings: { ...w.state().settings, ...patch } });
+  await update(first, { quiet: true });
+  await assert.rejects(update(second, { micMuted: true }), /SETTINGS_CHANGED_RESTART_WORKBENCH/);
+  assert.equal(JSON.parse(await readFile(r.settingsPath)).quiet, true);
+  const fresh = await createWorkbench({ settingsPath: r.settingsPath });
+  await update(fresh, { micMuted: true });
+  assert.equal(JSON.parse(await readFile(r.settingsPath)).quiet, true);
+});
+
+test('concurrent settings saves only acknowledge the preferences actually installed', async t => {
+  const r = await fixture(t);
+  const peers = [r.workbench, await createWorkbench({ settingsPath: r.settingsPath })];
+  const settings = peers.map((w, i) => ({ ...w.state().settings, quiet: i === 0, micMuted: i === 1 }));
+  const results = await Promise.allSettled(peers.map((w, i) => w.act({ type: 'settings', settings: settings[i] })));
+  const saved = results.findIndex(result => result.status === 'fulfilled');
+  assert.ok(saved >= 0);
+  assert.equal(results[1 - saved].status, 'rejected');
+  assert.match(results[1 - saved].reason.message, /SETTINGS_(SAVE_PENDING|CHANGED_RESTART_WORKBENCH)/);
+  assert.deepEqual(JSON.parse(await readFile(r.settingsPath)), settings[saved]);
+  assert.deepEqual(await readdir(r.directory), ['settings.json']);
+});
+
 function request(running, { route = '/api/state', method = 'GET', token = running.token,
   origin = running.origin, host, body, contentType = 'application/json' } = {}) {
   return new Promise((resolve, reject) => {
