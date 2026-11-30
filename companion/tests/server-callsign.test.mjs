@@ -102,7 +102,7 @@ test('rename aborts pending synthesis and unset rejects bytes arriving after an 
 test('failed persistence cancels the old preview but cannot install an unsaved name', async t => {
   const settings = baseSettings(); settings.pilots[0].callsign = 'Saved'; const r = await fixture(t, settings);
   const original = await readFile(r.settingsPath, 'utf8'), pending = await r.ask();
-  await mkdir(`${r.settingsPath}.tmp`);
+  await writeFile(`${r.settingsPath}.write-${process.pid}-00000000-0000-0000-0000-000000000000`, 'competing save');
   await assert.rejects(r.rename('alpha', 'Unsaved')); assert.equal(pending.signal.aborted, true);
   pending.resolve('Discard this cancelled answer.'); await flush();
   assert.equal(r.w.state().settings.pilots[0].callsign, 'Saved');
