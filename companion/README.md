@@ -9,3 +9,9 @@ The browser interface supports three persona contexts, editable callsigns and vo
 Settings are local to `companion/local/`; mission facts remain in memory. Do not commit settings, recordings, generated audio, model caches or bearer tokens.
 
 The implementation includes observation validation, bounded simulated control, interruption and freshness checks, one shared local model/speech lifecycle, and synthetic/VM tests. Model factuality, real microphone/speaker behavior, integrated latency and gameplay remain unaccepted. See [project status](../SOURCE_STATUS.md), [delivery scope](../design/FULL_MOD_DELIVERY.md) and [speech admission](../design/MISSION_SPEECH_ADMISSION.md).
+
+## Conversation hosts
+
+In **Meet the pilots**, choose **Local PC · Pinned CPU**, **Local PC · Ollama**, or **Paired host · Ollama**. Select **Text only** to try a radio exchange without loading speech synthesis. Start the engines, wait for READY, start a synthetic mission and ask a pilot a question. Stop the engines before switching hosts.
+
+Both Ollama providers use `qwen3.5:4b-q4_K_M`. The local adapter uses the loopback Ollama service. The paired adapter uses an existing INTERLINKED installation and its verified model profile. Set `MW5_COMPANION_INTERLINKED_ROOT` when the kit is outside its standard location. The activity panel records the selected host and text timing. An optional ten-second audition extends the usual four-second dialogue deadline. [Resource requirements](../design/WORKBENCH_RESOURCE_POLICY.md) · [Synthetic radio cases](../synthetic/matched-radio-host-cases.json)

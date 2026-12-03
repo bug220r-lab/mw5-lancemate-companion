@@ -29,6 +29,16 @@ test('construction and inactive status perform no reads or schedule work', async
   const f=policy(); assert.equal(f.r.status().monitoring,false); await f.time.advance(5000);
   assert.equal(f.ramCalls,0); assert.equal(f.diskCalls,0); assert.equal(f.time.count,0);
 });
+
+test('external text still requires the running RAM reserve and the full working disk reserve', async () => {
+  const placement = { allocation: 'external-text' };
+  const f = policy({ freemem: () => 2 * GiB });
+  assert.equal((await f.r.admit(placement)).requiredRamBytes, 2 * GiB);
+  await assert.rejects(f.r.admit(), /RESOURCE_ADMISSION_RAM/);
+  await assert.rejects(policy({ freemem: () => 2 * GiB - 1 }).r.admit(placement), /RESOURCE_ADMISSION_TEXT_RAM/);
+  await assert.rejects(policy({ statfs: async () => ({ bavail: 10 * GiB - 1, bsize: 1 }) }).r.admit(placement), /RESOURCE_ADMISSION_DISK/);
+  await assert.rejects(f.r.admit({ allocation: 'skip-checks' }), /RESOURCE_INVALID_ALLOCATION/);
+});
 for (const [name,ram,disk,code] of [
   ['RAM below',5*GiB-1,10*GiB,'RESOURCE_ADMISSION_RAM'],
   ['disk below',5*GiB,10*GiB-1,'RESOURCE_ADMISSION_DISK'],

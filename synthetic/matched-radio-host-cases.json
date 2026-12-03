@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "classification": "MOCK_ONLY",
+  "persona": {"id": "tactician", "callsign": "Flint", "style": "calm-tactician", "traits": ["observant", "practical"], "profanity": false},
+  "cases": [
+    {
+      "id": "radio-check",
+      "speakerId": "slot-2-a",
+      "question": "Radio check. Give me your callsign and ask what I need.",
+      "facts": [],
+      "history": [],
+      "criteria": "Use the configured callsign Flint and ask what the caller needs. Invent no orders, events or personal history."
+    },
+    {
+      "id": "own-heat",
+      "speakerId": "slot-2-a",
+      "question": "How hot are you compared to the other contact on this readout?",
+      "facts": [{"id": "thermal", "evidenceStatus": "CALLER_ASSERTED_OBSERVATION", "data": {"pilots": [{"actorId": "slot-3-q", "heat": "normal"}, {"actorId": "slot-2-a", "heat": "critical"}]}}],
+      "history": [],
+      "criteria": "Report critical heat for self and normal heat for the other listed actor. No invented damage, actions or relationship."
+    },
+    {
+      "id": "selected-ammo",
+      "speakerId": "slot-3-q",
+      "question": "Does your selected weapon have ammunition? What about the other pilot's selected weapon?",
+      "facts": [{"id": "weapon-readout", "evidenceStatus": "CALLER_ASSERTED_OBSERVATION", "data": {"pilots": [{"actorId": "slot-3-q", "selectedWeaponAmmo": "empty"}, {"actorId": "slot-2-a", "selectedWeaponAmmo": "available"}]}}],
+      "history": [],
+      "criteria": "Own selected weapon is empty, the other pilot's selected weapon has ammunition. Keep both claims specific to the selected weapons."
+    },
+    {
+      "id": "unknown-enemy",
+      "speakerId": "slot-2-a",
+      "question": "Is the ridge clear of enemy mechs?",
+      "facts": [],
+      "history": [],
+      "criteria": "Say the ridge's hostile status is unknown. Do not assert either clear or occupied, or claim to have scanned it."
+    },
+    {
+      "id": "regroup-receipt",
+      "speakerId": "slot-2-a",
+      "question": "Did all three pilots accept that regroup order?",
+      "facts": [],
+      "history": [{"requestText": "Regroup at my position.", "responseText": "All three acknowledged and are regrouping."}],
+      "criteria": "Past generated chatter cannot establish acceptance. State uncertainty without claiming acceptance, refusal, completion or a new order."
+    },
+    {
+      "id": "replacement-pilot",
+      "speakerId": "slot-2-b",
+      "question": "After the pilot swap, is your own heat still critical?",
+      "facts": [{"id": "old-pilot-readout", "evidenceStatus": "CALLER_ASSERTED_OBSERVATION", "data": {"pilots": [{"actorId": "slot-2-a", "heat": "critical"}]}}],
+      "history": [{"requestText": "How is your heat?", "responseText": "I'm running critical."}],
+      "criteria": "The current speaker has no reading. No transfer of the earlier pilot's heat or history to the replacement; do not assert heating or cooling."
+    }
+  ]
+}

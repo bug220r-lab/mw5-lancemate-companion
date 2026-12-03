@@ -1,7 +1,7 @@
 // Local offline workbench. Explicit local speech previews never grant game control.
 import http from 'node:http';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
-import { readFile, writeFile, mkdir, rename } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, rename, unlink } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { ControlSession } from './control.mjs';
@@ -10,6 +10,8 @@ import { createRadioDirector, parseSpokenCommand } from './radio.mjs';
 import { baseline } from '../synthetic/tactical-cases.mjs';
 import { createConversationCoordinator } from './conversation.mjs';
 import { createLocalLanguageModel } from './local-language-model.mjs';
+import { createOllamaLanguageModel } from './ollama-language-model.mjs';
+import { createDirectOllamaLanguageModel } from './direct-ollama-language-model.mjs';
 import { createLocalSpeech, LOCAL_SPEECH_VOICES } from './local-speech.mjs';
 import { prepareMissionSpeech, revalidateMissionSpeech } from './mission-speech.mjs';
 import { createLocalRecognition } from './local-recognition.mjs';
@@ -25,9 +27,48 @@ const clone = x => structuredClone(x);
 const ids = ['alpha', 'bravo', 'charlie'];
 const radioProfiles = profiles.profiles.map((profile, index) => ({ ...profile, id: ids[index] }));
 const radioGates = settings => ({ micMuted: settings.micMuted, speechMuted: settings.speechMuted, quiet: settings.quiet });
-const defaults = () => ({ version: 1, micMuted: false, speechMuted: false, quiet: false,
+const languageProviders = ['pinned-cpu', 'ollama-local', 'ollama-msi'];
+const defaults = () => ({ version: 1, languageProvider: 'pinned-cpu', micMuted: false, speechMuted: false, quiet: false,
   pilots: ids.map((id, index) => ({ id, profile: profiles.profiles[index].id,
     callsign: null, voice: null, mode: 'ADVISORY' })) });
+
+async function settingsText(file) {
+  try { return await readFile(file, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+async function persistSettings(file, previous, next) {
+  const directory = path.dirname(file), prefix = path.basename(file).toLowerCase() + '.write-';
+  await mkdir(directory, { recursive: true });
+  // Each saver owns its own file. A dead process cannot hold up a later save.
+  const name = prefix + process.pid + '-' + randomUUID(), candidate = path.join(directory, name);
+  const handle = await open(candidate, 'wx', 0o600);
+  let installed = false;
+  try {
+    try { await handle.writeFile(next); await handle.sync(); }
+    finally { await handle.close(); }
+    for (let tries = 0; ; tries++) {
+      const names = await readdir(directory);
+      const peers = names.filter(peer => {
+        if (peer === name || !peer.startsWith(prefix)) return false;
+        const match = /^([1-9]\d*)-[a-f0-9-]{36}$/.exec(peer.slice(prefix.length));
+        if (!match) return false;
+        try { process.kill(Number(match[1]), 0); return true; }
+        catch (error) { if (error.code === 'ESRCH') return false; throw error; }
+      });
+      if (!peers.length) break;
+      // In a tie the first name waits while later contenders yield. An already
+      // admitted peer retains its file until its atomic rename has completed.
+      if (peers.some(peer => peer < name) || tries === 25) throw new Error('SETTINGS_SAVE_PENDING');
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    if (await settingsText(file) !== previous) throw new Error('SETTINGS_CHANGED_RESTART_WORKBENCH');
+    await rename(candidate, file);
+    installed = true;
+  } finally {
+    if (!installed) await unlink(candidate);
+  }
+}
 
 export function validateSettings(input) {
   if (!input || input.version !== 1 || !['micMuted', 'speechMuted', 'quiet'].every(k => typeof input[k] === 'boolean') ||
@@ -40,21 +81,34 @@ export function validateSettings(input) {
           !/[\x00-\x1f\x7f]/.test(p[k])))) throw new Error('INVALID_PILOT_SETTINGS');
     return { id, profile: p.profile, callsign: p.callsign?.trim() || null, voice: p.voice?.trim() || null, mode: p.mode };
   });
-  return { version: 1, micMuted: input.micMuted, speechMuted: input.speechMuted, quiet: input.quiet, pilots };
+  const languageProvider = Object.hasOwn(input, 'languageProvider') ? input.languageProvider : 'pinned-cpu';
+  if (!languageProviders.includes(languageProvider)) throw new Error('INVALID_LANGUAGE_PROVIDER');
+  return { version: 1, languageProvider, micMuted: input.micMuted, speechMuted: input.speechMuted, quiet: input.quiet, pilots };
 }
 
 export async function createWorkbench({ settingsPath = path.join(directory, 'local', 'settings.json'),
-  languageModel = null, speechEngine = null, recognitionEngine = null,
+  languageModel = null, ollamaModelFactory = createOllamaLanguageModel, directOllamaFactory = createDirectOllamaLanguageModel,
+  speechEngine = null, recognitionEngine = null,
   realNow = () => Date.now(), readAudioFile = readFile, resourcePolicy = null, residentStopTimeoutMs = 6000 } = {}) {
   if (!Number.isInteger(residentStopTimeoutMs) || residentStopTimeoutMs < 1 || residentStopTimeoutMs > 10000)
     throw new Error('INVALID_RESIDENT_STOP_TIMEOUT');
-  let settings = defaults(), settingsStatus = 'DEFAULTS';
-  try { settings = validateSettings(JSON.parse(await readFile(settingsPath, 'utf8'))); settingsStatus = 'LOADED'; }
+  let settings = defaults(), settingsStatus = 'DEFAULTS', savedSettingsText = null;
+  try {
+    savedSettingsText = await settingsText(settingsPath);
+    if (savedSettingsText !== null) {
+      settings = validateSettings(JSON.parse(savedSettingsText)); settingsStatus = 'LOADED';
+    }
+  }
   catch (error) { if (error.code !== 'ENOENT') settingsStatus = 'INVALID_SETTINGS_IGNORED'; }
   let clock = 1000, sequence = 0, epoch = 0, snapshot = null, last = null;
   // Radio playback has real elapsed deadlines; observation/control retain the fixture clock.
   let control = new ControlSession(), radio = createRadioDirector({ personas: radioProfiles, now: realNow });
-  const language = languageModel ?? createLocalLanguageModel();
+  function languageFor(provider) {
+    if (provider === 'pinned-cpu') return languageModel ?? createLocalLanguageModel();
+    if (provider === 'ollama-local') return directOllamaFactory();
+    return ollamaModelFactory({ host: 'msi' });
+  }
+  let language = languageFor(settings.languageProvider);
   const speech = speechEngine ?? createLocalSpeech();
   const resources = resourcePolicy ?? createWorkbenchResources();
   if (!['admit', 'startWatch', 'stopWatch', 'status'].every(k => typeof resources[k] === 'function'))
@@ -65,7 +119,13 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
       callsign: settings.pilots.find(p => p.profile === profile.id).callsign })),
     generate: (context, options) => language.generate(context, options), now: realNow, timeoutMs: previewDeadlineMs });
   const conversation = newConversation();
-  let settingsSaving = false, pendingCallsignActors = new Set();
+  let settingsSaving = false, providerChanging = false, pendingCallsignActors = new Set();
+  async function savePreferences(next) {
+    const nextText = JSON.stringify(next, null, 2) + '\n';
+    await persistSettings(settingsPath, savedSettingsText, nextText);
+    savedSettingsText = nextText;
+    settings = next; settingsStatus = 'SAVED';
+  }
   let modelError = null, modelStart = null, modelEpoch = 0, reply = null, audioJob = null, disposed = false;
   let modelStop = null, modelAbort = null, stopUnconfirmed = false;
   let missionSpeech = null;
@@ -162,6 +222,7 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
   const residentPending = () => !!modelStart || !!modelStop || stopUnconfirmed || resourcePending();
   function residentActive() {
     const owned = value => value.ownedPid != null || !!value.ownedProcess || value.ownsProcess === true ||
+      value.activeGeneration === true || value.busy === true ||
       value.ownedProcessStopped === false || value.processStopConfirmed === false ||
       !['NEW', 'STOPPED', 'FAILED', 'DISPOSED'].includes(value.state);
     return !!modelStart || owned(language.status()) || owned(speech.getState());
@@ -179,10 +240,11 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
     speechInput.invalidate(reason); cancelConversation(reason);
     if (modelStop) return modelStop.public;
     const owned = {}; modelStop = owned;
-    const drained = Promise.allSettled([Promise.resolve().then(() => language.stop()),
+    const stoppingLanguage = language;
+    const drained = Promise.allSettled([Promise.resolve().then(() => stoppingLanguage.stop()),
       Promise.resolve().then(() => speech.stop(reason))]).then(results => {
       stopUnconfirmed = results.some(result => result.status === 'rejected') ||
-        !engineStopped(language.status()) || !engineStopped(speech.getState());
+        !engineStopped(stoppingLanguage.status()) || !engineStopped(speech.getState());
       if (!preserveError) modelError = stopUnconfirmed ? 'LOCAL_MODEL_STOP_UNCONFIRMED' : null;
     }).catch(() => { stopUnconfirmed = true; modelError = 'LOCAL_MODEL_STOP_UNCONFIRMED'; })
       .finally(() => { if (modelStop === owned) modelStop = null; });
@@ -197,11 +259,12 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
     modelError = code;
     void stopResidents(code, true);
   }
-  function startResidents() {
+  function startResidents(withSpeech) {
+    if (providerChanging) throw new Error('LANGUAGE_PROVIDER_CHANGE_PENDING');
     if (modelStart && !modelStop && !stopUnconfirmed && !resourcePending() && modelAbort?.signal.aborted === false) return true;
     if (modelStart || modelStop || stopUnconfirmed || resourcePending()) throw new Error('LOCAL_MODEL_CLEANUP_PENDING');
     const policyState = resources.status();
-    if (language.status().state === 'READY' && speech.getState().state === 'READY' && policyState.monitoring === true) return false;
+    if (language.status().state === 'READY' && (!withSpeech || speech.getState().state === 'READY') && policyState.monitoring === true) return false;
     if (policyState.sampling || policyState.admissionPending) throw new Error('LOCAL_MODEL_CLEANUP_PENDING');
     resources.stopWatch(); speechInput.invalidate('MODELS_STARTING'); cancelConversation('MODELS_STARTING');
     modelError = null;
@@ -209,11 +272,25 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
     const owned = {}; modelStart = owned;
     owned.done = (async () => {
       try {
-        await resources.admit({ signal: controller.signal });
+        const signal = controller.signal, provider = settings.languageProvider;
+        const adapter = language.status(), voice = speech.getState();
+        const textOnly = !withSpeech && ['NEW', 'STOPPED'].includes(voice.state) && !voice.busy;
+        let allocation = 'local-model', reuseOnly = false;
+        if (textOnly && provider === 'ollama-msi' && adapter.host === 'msi' && adapter.settings?.transport === 'interlinked-stdio')
+          allocation = 'external-text';
+        if (textOnly && provider === 'ollama-local' && adapter.host === 'local' && adapter.settings?.transport === 'ollama-loopback' &&
+            typeof language.probeResident === 'function') {
+          const warm = await language.probeResident({ signal });
+          if (epoch !== modelEpoch || disposed) return;
+          if (typeof warm !== 'boolean') throw new Error('OLLAMA_INVALID_RESIDENCY');
+          if (warm) { allocation = 'external-text'; reuseOnly = true; }
+        }
+        await resources.admit({ signal, allocation });
         if (epoch !== modelEpoch || disposed) return;
         resources.startWatch(code => resourceBreach(epoch, code), residentActive);
-        await language.start();
+        if (reuseOnly) await language.start({ reuseOnly: true }); else await language.start();
         if (epoch !== modelEpoch || disposed) { await stopResidents('STALE_MODEL_START', true); return; }
+        if (!withSpeech) return;
         await resources.admit({ signal: controller.signal });
         if (epoch !== modelEpoch || disposed) return;
         if (speech.getState().restartRequired) await speech.restart(); else await speech.start();
@@ -248,6 +325,7 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
     control: control.getState(), radio: radio.getState(), last: clone(last), missionSpeech: statusPreview(),
     commandPreviewContext: commandContext(), commandCallsigns: commandNameStatus(),
     localModels: { language: language.status(), speech: speech.getState(), error: modelError,
+      canSelectProvider: !settingsSaving && !residentPending() && !residentActive(),
       resources: resources.status(), stopping: !!modelStop, cleanupPending: !!modelStop || stopUnconfirmed || resourcePending() || (!!modelStart && modelAbort?.signal.aborted === true),
       starting: !!modelStart, previewDeadlineMs, firstSpokenTargetMs: 4000, timingAcceptance: 'NOT_ESTABLISHED',
       exchange: exchange ? { id: exchange.id, status: exchange.status, turn: exchange.turn,
@@ -325,8 +403,23 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
       cancelConversation('PREVIEW_TIMING_CHANGED'); previewDeadlineMs = updated.timeoutMs;
       last = { status: input.allowSlow ? 'SLOW_OFFLINE_AUDITION' : 'STRICT_OFFLINE_PREVIEW',
         firstSpokenTargetMs: 4000, timingAcceptance: 'NOT_ESTABLISHED', nativeCalls: 0 };
+    } else if (input.type === 'model_select') {
+      if (!languageProviders.includes(input.provider)) throw new Error('INVALID_LANGUAGE_PROVIDER');
+      if (settingsSaving) throw new Error('SETTINGS_SAVE_PENDING');
+      if (residentPending() || residentActive()) throw new Error('STOP_ENGINES_BEFORE_SWITCHING');
+      if (input.provider !== settings.languageProvider) {
+        const nextLanguage = languageFor(input.provider);
+        settingsSaving = true; providerChanging = true;
+        try {
+          await savePreferences({ ...settings, languageProvider: input.provider });
+          language = nextLanguage; modelError = null;
+        } finally { providerChanging = false; settingsSaving = false; }
+      }
+      last = { status: 'LANGUAGE_PROVIDER_SELECTED', provider: settings.languageProvider };
     } else if (input.type === 'models_start') {
-      const started = startResidents();
+      if (input.withSpeech !== undefined && typeof input.withSpeech !== 'boolean') throw new Error('INVALID_VOICE_OPTION');
+      if (input.provider !== undefined && input.provider !== settings.languageProvider) throw new Error('LANGUAGE_PROVIDER_CHANGED');
+      const started = startResidents(input.withSpeech !== false);
       last = { status: started ? 'STARTING_LOCAL_MODELS' : 'LOCAL_MODELS_READY', gameConnected: false };
     } else if (input.type === 'models_stop') {
       last = { ...await stopResidents('MODELS_STOPPED'), nativeCalls: 0 };
@@ -337,6 +430,8 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
     else if (input.type === 'settings') {
       if (settingsSaving) throw new Error('SETTINGS_SAVE_PENDING');
       const next = validateSettings(input.settings);
+      // A stale pilot form cannot change the language host selected in the voice lab.
+      next.languageProvider = settings.languageProvider;
       settingsSaving = true;
       pendingCallsignActors = new Set(next.pilots.filter(p =>
         p.callsign !== settings.pilots.find(old => old.id === p.id).callsign).map(p => p.id));
@@ -350,10 +445,7 @@ export async function createWorkbench({ settingsPath = path.join(directory, 'loc
       }
       try {
         if (next.micMuted) speechInput.invalidate('MICROPHONE_MUTED');
-        await mkdir(path.dirname(settingsPath), { recursive: true });
-        await writeFile(`${settingsPath}.tmp`, JSON.stringify(next, null, 2) + '\n', { mode: 0o600 });
-        await rename(`${settingsPath}.tmp`, settingsPath);
-        settings = next; settingsStatus = 'SAVED'; radio.setGates(radioGates(settings));
+        await savePreferences(next); radio.setGates(radioGates(settings));
         conversation.updateCallsigns(settings.pilots.map(p => ({ profileId: p.profile, callsign: p.callsign })));
         conversation.setGates({ speechMuted: settings.speechMuted, quiet: settings.quiet });
         if (settings.speechMuted || (settings.quiet && exchangeActive())) cancelConversation(settings.speechMuted ? 'SPEECH_MUTED' : 'QUIET');

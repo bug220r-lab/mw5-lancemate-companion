@@ -11,9 +11,11 @@ const classification = 'OFFLINE_WORKBENCH_ONLY';
 const payload = [
   'START_COMPANION.cmd',
   'companion/benchmark.mjs', 'companion/callsigns.mjs', 'companion/control.mjs', 'companion/conversation.mjs',
+  'companion/direct-ollama-language-model.mjs', 'companion/json-member-names.mjs',
   'companion/kokoro.lock.json', 'companion/llama-runtime-pins.json', 'companion/local-language-model.mjs',
   'companion/local-recognition.mjs', 'companion/local-speech.mjs', 'companion/mission-speech.mjs',
-  'companion/models.lock.json', 'companion/observation.mjs', 'companion/personas.json', 'companion/radio.mjs',
+  'companion/models.lock.json', 'companion/observation.mjs', 'companion/ollama-language-model.mjs',
+  'companion/personas.json', 'companion/radio.mjs',
   'companion/server.mjs', 'companion/speaker-observations.mjs', 'companion/speech-input.mjs',
   'companion/whisper-runtime-pins.json', 'companion/workbench-resources.mjs',
   'companion/runtime-paths.mjs', 'companion/runtime-readiness.mjs', 'companion/runtime-bootstrap-pins.json',

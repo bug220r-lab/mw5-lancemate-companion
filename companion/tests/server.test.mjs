@@ -40,6 +40,24 @@ function request(running, { route = '/api/state', method = 'GET', token = runnin
   });
 }
 const action = (r, value, options = {}) => request(r, { route: '/api/action', method: 'POST', body: JSON.stringify(value), ...options });
+
+test('ordinary launcher serves both Ollama hosts and selects the real provider without starting inference', async t => {
+  const { running } = await fixture(t, { server: true });
+  const page = (await request(running, { route: '/' })).text;
+  for (const host of ['msi', 'local']) {
+    const provider = 'ollama-' + host;
+    assert.ok(page.includes('value="' + provider + '"'));
+    const changed = await action(running, { type: 'model_select', provider });
+    assert.equal(changed.status, 200);
+    assert.equal(changed.data.localModels.language.host, host);
+    assert.equal(changed.data.localModels.language.settings.transport, host === 'local' ? 'ollama-loopback' : 'interlinked-stdio');
+    assert.equal(changed.data.localModels.language.state, 'NEW');
+    assert.equal(changed.data.localModels.language.activeGeneration, false);
+    assert.equal(changed.data.settings.languageProvider, provider);
+    assert.equal(changed.data.control.nativeCalls, 0);
+  }
+  assert.equal((await action(running, { type: 'model_select', provider: 'pinned-cpu' })).data.localModels.language.modelId, 'qwen1_7b');
+});
 const byId = (s, id) => s.control.recommendations.find(r => r.actorId === id);
 function frame(provenance = 'MOCK_ONLY') {
   const snapshot = baseline();

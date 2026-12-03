@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkbench } from '../server.mjs';
@@ -135,7 +135,7 @@ test('changing another pilots callsign does not reset the current pilots pending
 test('failed persistence cannot install an unsaved identity into settings or future prompts', async t => {
   const r = await fixture(t, { names: ['Rook', null, null] });
   await r.reply(); const before = await readFile(r.settingsPath, 'utf8');
-  await mkdir(`${r.settingsPath}.tmp`); // Deterministic write failure in the disposable fixture only.
+  await writeFile(`${r.settingsPath}.write-${process.pid}-00000000-0000-0000-0000-000000000000`, 'competing save');
   await assert.rejects(r.save(['Unsaved', null, null]));
   assert.equal(await readFile(r.settingsPath, 'utf8'), before);
   assert.equal(r.w.state().settings.pilots[0].callsign, 'Rook');

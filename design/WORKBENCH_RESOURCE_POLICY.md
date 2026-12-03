@@ -2,7 +2,9 @@
 
 This policy applies to the workbench's explicit **Start local engines** action. It closes the gap where file recognition had resource admission checks but the larger resident language and voice engines could start without them. It does not enable game control or establish that this laptop can run the full mod workload.
 
-Before each resident engine starts, the workbench requires **5 GiB available RAM** and **10 GiB free space on the project volume**. The RAM margin follows the existing conservative conversation-diagnostic admission policy; it is not a measured peak-memory guarantee. The second check occurs after language startup and before voice startup. If voice admission fails, the already-started language engine must also stop.
+Starting a local model or voice engine requires **5 GiB available RAM** and **10 GiB free disk space**. The workbench checks again between starting the language engine and starting voice synthesis. If voice admission fails, it stops the language session.
+
+Text-only inference on the paired host uses the **2 GiB local running reserve** and the same disk check. INTERLINKED admits the model on the paired host. A text-only session on the local PC can use the 2 GiB reserve when Ollama already has the exact model digest and required context resident. The direct provider checks residency again at startup and rejects that reuse attempt if the model has been evicted. A cold local start still requires 5 GiB.
 
 While the workbench owns starting/running engines, a nonoverlapping check samples available RAM every **250 ms**. A reading below **2 GiB**, an invalid/unavailable reading or a sample deadline failure cancels pending conversation, voice delivery and push-to-talk work and requests shutdown of the workbench's own engines. Disk is checked at admission, not continuously. No unrelated application is terminated, no cache is deleted and no threshold is exposed as a browser override.
 

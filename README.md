@@ -8,7 +8,7 @@ Three distinct AI lancemates are intended to understand mission commands, give g
 
 This snapshot contains offline source, synthetic tests, an implementation workbench and product specifications. **It is not an installable or accepted MW5 mod.** The workbench's live/native adapter is unavailable. Native integration, gameplay, voice quality, latency and complete release acceptance remain unfinished.
 
-The latest source increment addresses expired conversation admission, control instance identity, and malformed mission-speech input. Recorded local focused tests passed; these results are offline evidence, not a game test. See [SOURCE_STATUS.md](SOURCE_STATUS.md) for scope and limits.
+The December workbench adds local and paired Ollama providers, host selection, and matched synthetic radio comparisons. Earlier changes tightened conversation admission, control identity and mission-speech validation. Recorded local focused tests passed; these results are offline evidence, not a game test. See [SOURCE_STATUS.md](SOURCE_STATUS.md) for scope and limits.
 
 ## Contents
 

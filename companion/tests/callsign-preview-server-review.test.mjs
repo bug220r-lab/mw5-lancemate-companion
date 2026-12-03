@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { setImmediate as flush } from 'node:timers/promises';
 import { createWorkbench } from '../server.mjs';
 
@@ -103,7 +103,8 @@ test('completed recognition requires manual typed parse and rename permanently r
 
 test('failed name persistence keeps the old alias but cannot resurrect its cancelled transcript', async t => {
   const r = await fixture(t), id = await r.begin(); await r.w.submitRecognition(id, wave());
-  const before = await readFile(r.settingsPath, 'utf8'); await mkdir(`${r.settingsPath}.tmp`);
+  const before = await readFile(r.settingsPath, 'utf8');
+  await writeFile(`${r.settingsPath}.write-${process.pid}-00000000-0000-0000-0000-000000000000`, 'competing save');
   const saving = r.rename('alpha', 'Echo'); assert.equal(r.w.state().speechInput.current.text, undefined);
   await assert.rejects(saving); assert.equal(r.w.state().settings.pilots[0].callsign, 'Rook');
   assert.equal(await readFile(r.settingsPath, 'utf8'), before); assert.equal(r.w.state().speechInput.current.status, 'CANCELLED');

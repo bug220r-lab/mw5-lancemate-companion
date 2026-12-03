@@ -84,6 +84,33 @@ test('loading and rendering a generated reply never automatically requests or pl
   assert.match(r.get('reply').textContent, /facts unverified/);
 });
 
+test('pending requests show their status until the pilot returns generated text', async () => {
+  const r = await fixture(), next = state();
+  const reply = next.localModels.reply;
+  reply.status = 'GENERATING'; reply.text = 'Pilot, give me a radio check.';
+  r.render(next);
+  assert.equal(r.get('reply').textContent, 'GENERATING');
+  reply.status = 'GENERATED'; reply.text = 'Reading you loud and clear.';
+  r.render(next);
+  assert.equal(r.get('reply').textContent, 'alpha: Reading you loud and clear. (generated; facts unverified)');
+});
+
+test('host selector saves an explicit host and text-only start uses that host', async () => {
+  const r = await fixture(), next = state();
+  next.localModels.canSelectProvider = true;
+  next.settings.languageProvider = 'pinned-cpu';
+  r.render(next);
+  const select = r.get('languageProvider');
+  assert.equal(select.disabled, false); assert.equal(select.value, 'pinned-cpu');
+  next.settings.languageProvider = 'ollama-msi'; r.setServer(next);
+  select.value = 'ollama-msi'; await select.onchange();
+  assert.deepEqual(r.actions, [{ type: 'model_select', provider: 'ollama-msi' }]);
+  r.get('textOnly').checked = true; await r.get('modelsStart').onclick();
+  assert.deepEqual(r.actions[1], { type: 'models_start', provider: 'ollama-msi', withSpeech: false });
+  next.localModels.canSelectProvider = false; r.render(next);
+  assert.equal(select.disabled, true);
+});
+
 test('a running resource watchdog keeps status refreshed without starting or playing anything', async () => {
   const r = await fixture(), next = state(); next.localModels.resources = { monitoring: true, cleanupPending: false };
   r.setServer(next); r.render(next);

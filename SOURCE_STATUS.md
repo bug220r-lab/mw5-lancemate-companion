@@ -9,3 +9,7 @@ Outstanding work includes native observer/command integration, safe low-level ow
 Private workstation handoffs, archived chats, diagnostic histories, downloaded payloads, raw game/editor exports and native binary assets are deliberately excluded. Selected older design documents retain their dates and may refer to omitted private evidence; missing local document links have been rendered as plain text for this export. They are historical design context, not current execution instructions.
 
 The original working checkout and Git index were not modified by this export. Source/configuration and synthetic tests are retained; two guides are replaced with concise repository-facing descriptions, and selected documentation is scrubbed of personal workstation names. Optional runtime pins describe dependencies but do not package them.
+
+## December 2026 workbench update
+
+The interactive workbench can select a local Ollama service or a paired INTERLINKED host for radio previews. The comparison tool submits the same six synthetic scenarios to the selected provider, records complete text and timing, and can prepare randomized grading records. The fixture covers pilot identity, heat, ammunition, unknown sensor state, order confirmation and a replaced pilot. Its timings end at validated text. [Workbench guide](companion/README.md) · [Comparison fixture](synthetic/matched-radio-host-cases.json)

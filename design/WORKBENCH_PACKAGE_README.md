@@ -19,6 +19,10 @@ The package contains the workbench's authored source, web interface, synthetic s
 
 Language models, speech models, native engine runtimes and generated audio are excluded. The voice and microphone panels require separately installed and verified local components; those features are unavailable from this package alone. The package performs no automatic downloads. Full conversational quality and game performance remain unaccepted.
 
+In **Local Voice Lab**, select **Conversation host** while the engines are stopped. The pinned CPU option uses the existing MW5 runtime. Both Ollama options use `qwen3.5:4b-q4_K_M`. The local PC uses its loopback Ollama API. The paired host uses INTERLINKED’s paired private connection. Start in **Text only** mode to try a radio exchange without loading speech synthesis. The selected host is saved with this workbench's preferences.
+
+For the local PC, Ollama must be running on its standard loopback port 11434. For the paired host, open the paired INTERLINKED installation under the signed-in Windows user and confirm the model has passed its Text capability check on the paired host. The default kit location is `Documents\MSI-Project-Library` under the user profile. For a kit installed elsewhere, set `MW5_COMPANION_INTERLINKED_ROOT` to its absolute directory before launching. **Stop engines** releases the Companion session and leaves the shared Ollama daemon running.
+
 ## Preferences and removal
 
 **Save preferences** writes only to this copy's `companion/local/settings.json`. Synthetic mission facts reset when starting a new mission. Preferences in another checkout are not imported automatically.

@@ -71,7 +71,8 @@ export function createWorkbenchResources(testIo = null) {
     } catch { if (!expired) breach(owned, 'RESOURCE_READING_UNAVAILABLE'); }
     finally { io.clearTimeout(deadline); schedule(); }
   }
-  function admit({ signal } = {}) {
+  function admit({ signal, allocation = 'local-model' } = {}) {
+    if (!['local-model', 'external-text'].includes(allocation)) return Promise.reject(fault('RESOURCE_INVALID_ALLOCATION'));
     if (signal && (typeof signal.aborted !== 'boolean' || typeof signal.addEventListener !== 'function' ||
         typeof signal.removeEventListener !== 'function')) return Promise.reject(fault('RESOURCE_INVALID_ABORT_SIGNAL'));
     if (admission || (work && !watch)) return Promise.reject(fault('RESOURCE_CLEANUP_PENDING'));
@@ -93,11 +94,12 @@ export function createWorkbenchResources(testIo = null) {
       try {
         if (work) await work.done.catch(() => {});
         guard(); const result = await sample(true); guard(); lastSample = result;
-        if (result.availableRamBytes < WORKBENCH_RESOURCE_POLICY.admissionRamBytes) throw fault('RESOURCE_ADMISSION_RAM');
+        const requiredRamBytes = allocation === 'external-text' ? WORKBENCH_RESOURCE_POLICY.runningRamBytes : WORKBENCH_RESOURCE_POLICY.admissionRamBytes;
+        if (result.availableRamBytes < requiredRamBytes) throw fault(allocation === 'external-text' ? 'RESOURCE_ADMISSION_TEXT_RAM' : 'RESOURCE_ADMISSION_RAM');
         if (result.availableDiskBytes < WORKBENCH_RESOURCE_POLICY.workingDiskBytes) throw fault('RESOURCE_ADMISSION_DISK');
-        finish(owned, null, { ...result, classification: 'CONSERVATIVE_ADMISSION_ONLY' });
+        finish(owned, null, { ...result, allocation, requiredRamBytes, classification: 'CONSERVATIVE_ADMISSION_ONLY' });
       } catch (error) {
-        const code = ['RESOURCE_ADMISSION_RAM', 'RESOURCE_ADMISSION_DISK', 'RESOURCE_ADMISSION_CANCELLED'].includes(error?.code)
+        const code = ['RESOURCE_ADMISSION_RAM', 'RESOURCE_ADMISSION_TEXT_RAM', 'RESOURCE_ADMISSION_DISK', 'RESOURCE_ADMISSION_CANCELLED'].includes(error?.code)
           ? error.code : 'RESOURCE_READING_UNAVAILABLE';
         if (owned.epoch === epoch && !owned.settled) lastError = code;
         finish(owned, fault(code));

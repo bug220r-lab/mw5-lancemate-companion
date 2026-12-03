@@ -202,6 +202,7 @@ function renderExchange(data) {
 }
 const modelMessages = {
   RESOURCE_ADMISSION_RAM: 'Not enough free memory to start. At least 5 GiB is required.',
+  RESOURCE_ADMISSION_TEXT_RAM: 'The text-only preview requires at least 2 GiB of available memory on this PC.',
   RESOURCE_ADMISSION_DISK: 'Not enough free disk space to start. At least 10 GiB is required.',
   RESOURCE_RAM_RESERVE_LOST: 'Available memory fell below 2 GiB. Restart requires a fresh resource check.',
   RESOURCE_READING_UNAVAILABLE: 'Available memory or disk space could not be checked.',
@@ -209,11 +210,27 @@ const modelMessages = {
   RESOURCE_CLEANUP_PENDING: 'A previous resource check is still finishing.',
   LOCAL_MODEL_CLEANUP_PENDING: 'Previous engine work is still finishing.',
   LOCAL_MODEL_STOP_UNCONFIRMED: 'Engine shutdown is not yet confirmed.',
+  OLLAMA_MODEL_UNAVAILABLE: 'The selected host could not verify the installed Qwen3.5 4B tag.',
+  OLLAMA_MODEL_DIGEST_MISMATCH: 'The installed Qwen3.5 4B digest differs from the verified radio model.',
+  OLLAMA_MODEL_EVICTED: 'Ollama released the active model. Stop and restart the engines to reload it.',
+  OLLAMA_LOOPBACK_UNAVAILABLE: 'The Ollama service on the local PC could not be reached.',
+  OLLAMA_BRIDGE_UNAVAILABLE: 'The INTERLINKED coordinator could not be reached. Check the local installation and coordinator status.',
+  OLLAMA_JOB_STOP_UNCONFIRMED: 'INTERLINKED has not confirmed that this radio request stopped.',
 };
 function activityText(value, fallback, limit = 160) {
   if (typeof value !== 'string' || !value) return fallback;
   // Display diagnostic text literally; terminal and bidi controls have no UI meaning.
   return value.slice(0, limit).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g, '\ufffd');
+}
+function ollamaTimingText(timing) {
+  const metrics = [];
+  for (const [field, label] of [['elapsedSeconds','Elapsed'], ['queueSeconds','Queue'], ['runSeconds','Run']]) {
+    const seconds = timing?.[field];
+    if (Number.isFinite(seconds) && seconds >= 0) metrics.push(`${label} ${seconds.toFixed(2)} s`);
+  }
+  if (Number.isSafeInteger(timing?.eval_count) && timing.eval_count >= 0) metrics.push(`Output ${timing.eval_count} tokens`);
+  if (typeof timing?.loadedAtDispatch === 'boolean') metrics.push(timing.loadedAtDispatch ? 'Already loaded' : 'Model not resident at dispatch');
+  return metrics.length ? 'Last Ollama text request · ' + metrics.join(' · ') : 'No Ollama text timing reported.';
 }
 function renderModelActivity(models) {
   const language = models?.language || {}, state = activityText(language.state, 'Unavailable');
@@ -224,7 +241,12 @@ function renderModelActivity(models) {
   if (models?.cleanupPending || models?.resources?.cleanupPending) phases.push('Cleanup pending');
   $('modelActivityStatus').textContent = phases.join(' · ');
   const positiveInteger = value => Number.isSafeInteger(value) && value > 0 ? value : 'Not reported';
-  $('modelActivityIdentity').textContent = `Model: ${activityText(language.modelId, 'Not reported')} · Threads: ${positiveInteger(language.threads)} · Owned PID: ${positiveInteger(language.ownedPid)} · Verification: ${activityText(language.verification, 'Not reported')}`;
+  const ollama = ['interlinked-stdio', 'ollama-loopback'].includes(language.settings?.transport);
+  const model = activityText(language.modelId, 'Not reported');
+  const host = language.host === 'msi' ? 'Paired host' : language.host === 'local' ? 'Local PC' : 'Unknown host';
+  $('modelActivityIdentity').textContent = ollama ?
+    `${host} · ${model} · Ollama ${activityText(language.runtimeVersion, 'version unavailable')}` :
+    `Model: ${model} · Threads: ${positiveInteger(language.threads)} · Owned PID: ${positiveInteger(language.ownedPid)} · Verification: ${activityText(language.verification, 'Not reported')}`;
   const errors = [];
   if (models?.error) errors.push(activityText(models.error, 'Unknown engine error', 240));
   if (language.lastError) errors.push(activityText(language.lastError, 'Unknown language error', 240));
@@ -236,7 +258,7 @@ function renderModelActivity(models) {
   const validTiming = timing && !Array.isArray(timing) && count(timing.cache_n, 2048) && count(timing.prompt_n, 2048) &&
     timing.cache_n + timing.prompt_n <= 2048 && count(timing.predicted_n, 64) && duration(timing.prompt_ms) && duration(timing.predicted_ms);
   const terminal = finish === 'length' ? 'length (truncated; reply rejected)' : finish === 'stop' ? 'stop (stream ended; reply shown separately)' : null;
-  $('modelActivityMetrics').textContent = terminal ?
+  $('modelActivityMetrics').textContent = ollama ? ollamaTimingText(timing) : terminal ?
     `Last reported generation · ${terminal}${validTiming ? ` · Cached: ${timing.cache_n} tokens · Prompt: ${timing.prompt_n} tokens / ${timing.prompt_ms} ms · Output: ${timing.predicted_n} tokens / ${timing.predicted_ms} ms` : ' · Timing unavailable.'}` :
     'No terminal generation timing reported.';
   const log = typeof language.log === 'string' ? language.log : '';
@@ -259,9 +281,12 @@ function render(data) {
   renderModelActivity(models);
   $('slowPreview').checked = models.previewDeadlineMs === 10000;
   $('modelStatus').textContent = `${models.language.state} · Voice: ${models.speech.state}${models.error ? ` · ${modelMessages[models.error] || models.error}` : ''}`;
+  $('languageProvider').value = data.settings.languageProvider ?? 'pinned-cpu';
+  $('languageProvider').disabled = !models.canSelectProvider;
+  $('textOnly').disabled = !models.canSelectProvider;
   $('modelsStart').disabled = residentUnavailable(models);
   $('askPilot').disabled = residentUnavailable(models) || data.classification !== 'MOCK_ONLY' || models.language.state !== 'READY' || models.reply?.status === 'GENERATING';
-  $('reply').textContent = models.reply?.text ? `${models.reply.speakerId}: ${models.reply.text} (generated; facts unverified)` :
+  $('reply').textContent = models.reply?.status === 'GENERATED' && models.reply.text ? `${models.reply.speakerId}: ${models.reply.text} (generated; facts unverified)` :
     models.reply ? `${models.reply.status}${models.reply.reason ? ` · ${models.reply.reason}` : ''}` : 'No generated reply.';
   $('synthesize').disabled = residentUnavailable(models) || models.reply?.status !== 'GENERATED' || models.speech.state !== 'READY' || models.audio?.status === 'SYNTHESIZING';
   if (models.reply?.exchangeId && models.audio && !['FAILED', 'EXPIRED', 'COMPLETED'].includes(models.audio.status)) $('synthesize').disabled = true;
@@ -381,7 +406,13 @@ if (recorder) {
   window.addEventListener('pagehide', () => cancelMicrophone('Page closed.'));
   document.addEventListener?.('visibilitychange', () => { if (document.hidden) cancelMicrophone('Page hidden. Hold again to record.'); });
 }
-$('modelsStart').onclick = () => api({ type: 'models_start' });
+$('languageProvider').onchange = async () => {
+  const select = $('languageProvider'), start = $('modelsStart');
+  select.disabled = true; start.disabled = true;
+  const result = await api({ type: 'model_select', provider: select.value });
+  if (!result && current) render(current);
+};
+$('modelsStart').onclick = () => api({ type: 'models_start', provider: $('languageProvider').value, withSpeech: !$('textOnly').checked });
 $('slowPreview').onchange = () => api({ type: 'preview_timing', allowSlow: $('slowPreview').checked });
 $('modelsStop').onclick = () => api({ type: 'models_stop' });
 $('interrupt').onclick = () => api({ type: 'interrupt' });

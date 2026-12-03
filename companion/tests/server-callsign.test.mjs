@@ -2,7 +2,7 @@
 // No native inference, HTTP, microphone, audio device, editor or game.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { setImmediate as flush } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -102,7 +102,7 @@ test('rename aborts pending synthesis and unset rejects bytes arriving after an 
 test('failed persistence cancels the old preview but cannot install an unsaved name', async t => {
   const settings = baseSettings(); settings.pilots[0].callsign = 'Saved'; const r = await fixture(t, settings);
   const original = await readFile(r.settingsPath, 'utf8'), pending = await r.ask();
-  await mkdir(`${r.settingsPath}.tmp`);
+  await writeFile(`${r.settingsPath}.write-${process.pid}-00000000-0000-0000-0000-000000000000`, 'competing save');
   await assert.rejects(r.rename('alpha', 'Unsaved')); assert.equal(pending.signal.aborted, true);
   pending.resolve('Discard this cancelled answer.'); await flush();
   assert.equal(r.w.state().settings.pilots[0].callsign, 'Saved');

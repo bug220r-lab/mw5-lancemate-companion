@@ -152,6 +152,17 @@ test('length completion is identified as truncated and cannot look like a comple
   assert.doesNotMatch(r.text('modelActivityMetrics'), /successful|fully complete/i);
 });
 
+test('Ollama activity shows the selected host and separates text timing from audio', async () => {
+  const language = { host: 'msi', settings: { transport: 'interlinked-stdio' }, runtimeVersion: '0.19.0',
+    modelId: 'qwen3.5:4b-q4_K_M', lastGenerationTimings: { elapsedSeconds: 2.34, queueSeconds: 0.1, runSeconds: 2.24, eval_count: 21, loadedAtDispatch: true } };
+  const r = await fixture(state(language));
+  assert.match(r.text('modelActivityIdentity'), /Paired host.*qwen3.5.*0\.19\.0/);
+  assert.match(r.text('modelActivityMetrics'), /text request.*Elapsed 2\.34 s.*Queue 0\.10 s.*Run 2\.24 s.*21 tokens.*Already loaded/);
+  r.render(state({ ...language, host: 'local', lastGenerationTimings: { elapsedSeconds: -1 } }));
+  assert.match(r.text('modelActivityIdentity'), /Local PC/);
+  assert.equal(r.text('modelActivityMetrics'), 'No Ollama text timing reported.');
+});
+
 test('generation without terminal timing data does not fabricate counters or progress', async () => {
   const r = await fixture(state({ state: 'READY', activeGeneration: true }));
   assert.match(r.text('modelActivityStatus'), /generat/i);
