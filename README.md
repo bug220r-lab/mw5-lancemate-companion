@@ -1,8 +1,8 @@
 # MW5 Lancemate Companion
 
-**Latest reviewed source - 20 November 2026:** [Open the current source and design checkpoint](https://github.com/bug220r-lab/mw5-lancemate-companion/tree/codex/source-checkpoint-20261120). It contains the shared Tactical Companion and Direct Pilot designs, current offline modules, synthetic fixtures and focused tests. This is unfinished source work; native, gameplay and complete voice acceptance remain pending. The original development branches and history are preserved.
+**Latest reviewed source · December 3, 2026.** The [curated workbench branch](https://github.com/bug220r-lab/mw5-lancemate-companion/tree/codex/source-checkpoint-20261120) now includes local and paired Ollama radio previews, provider selection, packaging updates and synthetic tests. [December source checkpoint](https://github.com/bug220r-lab/mw5-lancemate-companion/commit/11ffa98d1104abb78c2307747a2ba3fdf1e65587)
 
-**Historical README follows.** Its older status, dates and workstation instructions are retained as history and do not describe the November source checkpoint.
+**Historical README.** The material below records the September development snapshot.
 
 Research snapshot: **2026-09-25**. Current priority is the [observer-first plan](design/OBSERVER_FIRST_GOAL.md): a passive mission observer and useful exported recordings, with no orders or AI-behavior changes. The longer-term three-lancemate/direct-piloting plan remains separate. Speech and broad model work remain paused; a diagnostic display alone is not a recorder.
 
